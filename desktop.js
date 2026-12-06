@@ -13,7 +13,8 @@
 (function (PLUGIN_ID) {
   'use strict';
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.1.1';
+  var CONCURRENCY = 6;          // 添付ファイルを同時に取得する数
   var COMPLETE_STATUS = '完了'; // 完了とみなすステータス名
 
   // --------------------------------------------------
@@ -288,11 +289,22 @@
     var dedupedFiles = deduplicateNames(files);
     var zip   = new JSZip(); // eslint-disable-line no-undef
     var total = dedupedFiles.length;
-    for (var i = 0; i < dedupedFiles.length; i++) {
-      onProgress('ファイル取得中... ' + (i + 1) + ' / ' + total + ' 件');
-      var blob = await fetchFileBlob(dedupedFiles[i].fileKey);
-      zip.file(dedupedFiles[i].zipPath, blob);
+    // ファイルを同時に CONCURRENCY 件ずつ取得する（1件ずつより大幅に速い）
+    var next = 0;
+    var done = 0;
+    onProgress('ファイル取得中... 0 / ' + total + ' 件');
+    async function worker() {
+      while (next < total) {
+        var item = dedupedFiles[next++];
+        var blob = await fetchFileBlob(item.fileKey);
+        zip.file(item.zipPath, blob);
+        done++;
+        onProgress('ファイル取得中... ' + done + ' / ' + total + ' 件');
+      }
     }
+    var workers = [];
+    for (var w = 0; w < Math.min(CONCURRENCY, total); w++) workers.push(worker());
+    await Promise.all(workers);
     var zipCount = Object.keys(zip.files).filter(function (k) {
       return !zip.files[k].dir;
     }).length;
