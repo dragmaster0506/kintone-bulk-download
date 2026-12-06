@@ -8,7 +8,7 @@
 (function (PLUGIN_ID) {
   'use strict';
 
-  var VERSION = '1.0.3';
+  var VERSION = '1.0.4';
 
   // --------------------------------------------------
   // プラグイン設定を読み込む
@@ -140,12 +140,28 @@
   }
 
   function getBaseQuery() {
+    var conditions = [];
+
+    // ① ビューに設定された固定の絞り込み条件を取得
     try {
-      return kintone.app.getQueryCondition() || '';
+      var viewCond = kintone.app.getQueryCondition();
+      if (viewCond) conditions.push('(' + viewCond + ')');
     } catch (e) {
-      console.warn('[bulk-download] getQueryCondition() 失敗。全件取得に切り替えます:', e.message);
-      return '';
+      // 削除済みユーザー等が条件に含まれる場合はスキップして全件取得
+      console.warn('[bulk-download] getQueryCondition() 失敗:', e.message);
     }
+
+    // ② URLの q= パラメータ（画面上で手動設定した絞り込み条件）を取得
+    // 例: ?view=xxx&q=f123 >= "2026-06-01" and f123 <= "2026-06-30"
+    try {
+      var urlParams = new URLSearchParams(location.search);
+      var qParam = urlParams.get('q');
+      if (qParam) conditions.push('(' + qParam + ')');
+    } catch (e) {
+      console.warn('[bulk-download] URLのq=パラメータ取得失敗:', e.message);
+    }
+
+    return conditions.join(' and ');
   }
 
   async function getAllRecords(appId) {
