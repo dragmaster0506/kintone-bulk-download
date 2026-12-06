@@ -5,19 +5,19 @@
 // ★ このファイルを GitHub に上げ直すだけで全施設に反映されます
 //
 // 一覧画面の流れ
-//   ボタン → モーダル →「確認する」→ ステータス・添付ファイルの有無を表示
-//   →「ダウンロード」で ZIP を作成
+//   ボタン → モーダル →（月を選んで）すぐ「ダウンロード」できる
+//   「確認する」を押したときだけ、ステータス・添付ファイルの有無を表示
 //   ・年月フィールドを設定している → モーダルで「対象月」を選ぶ
 //   ・年月フィールドがない         → 今の一覧の絞り込み条件が対象
 //   ・プロセス管理（ステータス）がないアプリでは、ステータスのチェックはしない
 // 詳細画面
-//   ボタン → そのレコードの添付ファイルを ZIP でダウンロード
+//   ボタン → 確認画面（ステータス・ファイル一覧）→ ZIP でダウンロード
 // =============================================================
 
 (function (PLUGIN_ID) {
   'use strict';
 
-  var VERSION = '1.2.0';
+  var VERSION = '1.3.0';
   var CONCURRENCY = 6;          // 添付ファイルを同時に取得する数
   var COMPLETE_STATUS = '完了'; // 完了とみなすステータス名
 
@@ -111,6 +111,15 @@
       '.bdl-msg.ng { color: #b3261e; font-weight: bold; }',
       '.bdl-check { display: flex; align-items: center; gap: 6px; margin-top: 12px; }',
       '.bdl-progress { margin-top: 10px; color: #666; }',
+      '.bdl-hint { margin-top: 12px; font-size: 13px; color: #666; }',
+      '.bdl-sub { font-size: 12px; color: #888; margin-left: 6px; }',
+      '.bdl-files { margin: 4px 0 0; padding-left: 20px; }',
+      '.bdl-files li { margin: 4px 0; }',
+      '.bdl-warn { background: #fdecea; border: 1px solid #f5c2bc; color: #b3261e; padding: 8px 12px; border-radius: 3px; margin: 8px 0; }',
+      '.bdl-okbox { background: #eaf6ec; border: 1px solid #b7dfbd; color: #3f9142; padding: 8px 12px; border-radius: 3px; margin: 8px 0; }',
+      '.bdl-dl { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; margin: 0 0 10px; }',
+      '.bdl-dl dt { color: #888; }',
+      '.bdl-dl dd { margin: 0; }',
     ].join('\n');
     document.head.appendChild(style);
   }
@@ -356,10 +365,31 @@
     return html;
   }
 
-  function openModal(config, mainButton) {
+  // プロセス管理（ステータス）が有効なアプリかを調べる
+  // ※ フォームのフィールド一覧はレコード閲覧権限で取れる（アプリ管理権限は不要）
+  async function isStatusEnabled(appId) {
+    try {
+      var resp = await kintone.api(kintone.api.url('/k/v1/app/form/fields', true), 'GET', { app: appId });
+      var props = resp.properties || {};
+      return Object.keys(props).some(function (k) {
+        return props[k].type === 'STATUS' && props[k].enabled;
+      });
+    } catch (e) {
+      console.warn('[bulk-download] フィールド情報を取得できませんでした:', e);
+      return false;
+    }
+  }
+
+  // --------------------------------------------------
+  // 一覧画面のモーダル
+  //   月を選んで、すぐ「ダウンロード」できる。
+  //   中身を先に見たいときだけ「確認する」を押す。
+  // --------------------------------------------------
+  async function openModal(config, mainButton) {
     if (document.getElementById('bdl-overlay')) return;
     var appId = kintone.app.getId();
-    var useMonth = !!config.folderFieldCode; // 年月フィールドがあれば月で選ぶ
+    var useMonth = !!config.folderFieldCode; // 日付フィールドを設定していれば月で選ぶ
+    var statusEnabled = await isStatusEnabled(appId);
 
     var overlay = document.createElement('div');
     overlay.id = 'bdl-overlay';
@@ -368,31 +398,35 @@
       '<div class="bdl-modal" role="dialog" aria-modal="true">' +
         '<div class="bdl-head">' + escapeHtml(config.buttonLabel) + '</div>' +
         '<div class="bdl-body">' +
-          '<div class="bdl-row">' +
-            (useMonth
-              ? '<label for="bdl-month">対象月</label>' +
-                '<select id="bdl-month" class="bdl-select">' + buildMonthOptions() + '</select>'
-              : '<span>今の一覧の絞り込み条件に合うレコードが対象です。</span>') +
-            '<button id="bdl-check-btn" class="bdl-btn bdl-btn-normal">確認する</button>' +
-          '</div>' +
+          (useMonth
+            ? '<div class="bdl-row"><label for="bdl-month">対象月</label>' +
+              '<select id="bdl-month" class="bdl-select">' + buildMonthOptions() + '</select></div>'
+            : '<div class="bdl-row">今の一覧の絞り込み条件に合うレコードが対象です。</div>') +
+          (statusEnabled
+            ? '<label class="bdl-check"><input type="checkbox" id="bdl-only-complete" checked>' +
+              'ステータスが「' + COMPLETE_STATUS + '」のレコードだけダウンロードする</label>'
+            : '') +
+          '<div class="bdl-hint">すぐにダウンロードできます。先に中身を見たいときは「確認する」を押してください。</div>' +
           '<div id="bdl-result"></div>' +
           '<div id="bdl-progress" class="bdl-progress"></div>' +
         '</div>' +
         '<div class="bdl-foot">' +
           '<button id="bdl-close-btn" class="bdl-btn bdl-btn-normal">閉じる</button>' +
-          '<button id="bdl-dl-btn" class="bdl-btn bdl-btn-primary" disabled>ダウンロード</button>' +
+          '<button id="bdl-check-btn" class="bdl-btn bdl-btn-normal">確認する</button>' +
+          '<button id="bdl-dl-btn" class="bdl-btn bdl-btn-primary">ダウンロード</button>' +
         '</div>' +
       '</div>';
     document.body.appendChild(overlay);
 
-    var monthSel  = overlay.querySelector('#bdl-month');
-    var checkBtn  = overlay.querySelector('#bdl-check-btn');
-    var closeBtn  = overlay.querySelector('#bdl-close-btn');
-    var dlBtn     = overlay.querySelector('#bdl-dl-btn');
-    var resultEl  = overlay.querySelector('#bdl-result');
-    var progress  = overlay.querySelector('#bdl-progress');
-    var busy      = false;
-    var current   = null; // { ym, records, check }
+    var monthSel     = overlay.querySelector('#bdl-month');
+    var onlyComplete = overlay.querySelector('#bdl-only-complete');
+    var checkBtn     = overlay.querySelector('#bdl-check-btn');
+    var closeBtn     = overlay.querySelector('#bdl-close-btn');
+    var dlBtn        = overlay.querySelector('#bdl-dl-btn');
+    var resultEl     = overlay.querySelector('#bdl-result');
+    var progress     = overlay.querySelector('#bdl-progress');
+    var busy         = false;
+    var cache        = null; // { ym, records } 確認したときの取得結果を使い回す
 
     function close() {
       if (busy) return;
@@ -401,19 +435,38 @@
     closeBtn.addEventListener('click', close);
     overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
 
-    // 月を変えたら、もう一度確認してもらう
-    if (monthSel) monthSel.addEventListener('change', function () {
-      current = null;
+    function selectedYm() { return useMonth ? monthSel.value : null; }
+
+    function resetView() {
+      cache = null;
       resultEl.innerHTML = '';
       progress.textContent = '';
-      dlBtn.disabled = true;
       dlBtn.textContent = 'ダウンロード';
-    });
+    }
+    if (monthSel) monthSel.addEventListener('change', resetView);
 
-    function targetRecords() {
-      if (!current) return [];
-      var onlyComplete = overlay.querySelector('#bdl-only-complete');
-      return current.records.filter(function (r) {
+    function setBusy(on) {
+      busy = on;
+      dlBtn.disabled = on;
+      checkBtn.disabled = on;
+      closeBtn.disabled = on;
+      if (monthSel) monthSel.disabled = on;
+      if (onlyComplete) onlyComplete.disabled = on;
+    }
+
+    // 選んだ月（または一覧の条件）のレコードを取得する。確認済みなら使い回す
+    async function loadRecords() {
+      var ym = selectedYm();
+      if (cache && cache.ym === ym) return cache.records;
+      progress.textContent = 'レコードを取得中...';
+      var condition = useMonth ? monthQuery(config.folderFieldCode, ym) : getListCondition();
+      var records = await getRecordsByQuery(appId, condition);
+      cache = { ym: ym, records: records };
+      return records;
+    }
+
+    function targetRecords(records) {
+      return records.filter(function (r) {
         var a = r[config.attachmentFieldCode];
         if (!(a && a.value && a.value.length > 0)) return false;
         if (onlyComplete && onlyComplete.checked) return getStatusValue(r) === COMPLETE_STATUS;
@@ -421,65 +474,55 @@
       });
     }
 
-    function updateDlButton() {
-      var n = collectFiles(targetRecords(), config).length;
-      dlBtn.disabled = n === 0;
-      dlBtn.textContent = 'ダウンロード（' + n + '件）';
+    function updateDlLabel() {
+      if (!cache) { dlBtn.textContent = 'ダウンロード'; return; }
+      dlBtn.textContent = 'ダウンロード（' + collectFiles(targetRecords(cache.records), config).length + '件）';
     }
+    if (onlyComplete) onlyComplete.addEventListener('change', updateDlLabel);
 
     checkBtn.addEventListener('click', async function () {
       if (busy) return;
-      busy = true;
-      checkBtn.disabled = true;
-      dlBtn.disabled = true;
+      setBusy(true);
       resultEl.innerHTML = '';
-      progress.textContent = 'レコードを確認中...';
       try {
-        var ym = useMonth ? monthSel.value : null;
-        var condition = useMonth ? monthQuery(config.folderFieldCode, ym) : getListCondition();
-        var records = await getRecordsByQuery(appId, condition);
-        var check = checkRecords(records, config);
-        current = { ym: ym, records: records, check: check };
-        resultEl.innerHTML = renderResult(check, ym, appId, config);
-        var onlyComplete = overlay.querySelector('#bdl-only-complete');
-        if (onlyComplete) onlyComplete.addEventListener('change', updateDlButton);
+        var records = await loadRecords();
+        resultEl.innerHTML = renderResult(checkRecords(records, config), selectedYm(), appId, config);
         progress.textContent = '';
-        updateDlButton();
       } catch (error) {
         console.error('[bulk-download] エラー:', error);
         progress.textContent = '';
         resultEl.innerHTML = '<div class="bdl-msg ng">エラーが発生しました：' +
           escapeHtml(error.message || (error && error.code) || error) + '</div>';
       } finally {
-        busy = false;
-        checkBtn.disabled = false;
+        setBusy(false);
+        updateDlLabel();
       }
     });
 
     dlBtn.addEventListener('click', async function () {
-      if (busy || !current) return;
-      var files = collectFiles(targetRecords(), config);
-      if (files.length === 0) return;
-      busy = true;
-      dlBtn.disabled = true;
-      checkBtn.disabled = true;
-      closeBtn.disabled = true;
-      if (monthSel) monthSel.disabled = true;
+      if (busy) return;
+      setBusy(true);
       try {
-        var zipName = config.zipFileName + (current.ym ? '_' + current.ym.replace('-', '年') + '月' : '');
+        var records = await loadRecords();
+        var files = collectFiles(targetRecords(records), config);
+        if (files.length === 0) {
+          progress.innerHTML = '<span class="bdl-msg ng">ダウンロードできる添付ファイルがありません。' +
+            '「確認する」で中身を確認してください。</span>';
+          return;
+        }
+        var ym = selectedYm();
+        var zipName = config.zipFileName + (ym ? '_' + ym.replace('-', '年') + '月' : '');
         var count = await downloadAsZip(files, zipName, function (msg) { progress.textContent = msg; });
         progress.innerHTML = '<span class="bdl-msg ok">ダウンロード完了（' + count + '件）</span>';
         mainButton.classList.add('kt-done');
         setTimeout(function () { mainButton.classList.remove('kt-done'); }, 3000);
       } catch (error) {
         console.error('[bulk-download] エラー:', error);
-        progress.innerHTML = '<span class="bdl-msg ng">エラーが発生しました：' + escapeHtml(error.message) + '</span>';
+        progress.innerHTML = '<span class="bdl-msg ng">エラーが発生しました：' +
+          escapeHtml(error.message || (error && error.code) || error) + '</span>';
       } finally {
-        busy = false;
-        checkBtn.disabled = false;
-        closeBtn.disabled = false;
-        if (monthSel) monthSel.disabled = false;
-        updateDlButton();
+        setBusy(false);
+        updateDlLabel();
       }
     });
   }
@@ -521,10 +564,6 @@
       html += '<div class="bdl-msg ok">すべて' + (check.hasStatus ? COMPLETE_STATUS + 'で、' : '') +
         '添付ファイルも保存されています。</div>';
     }
-    if (check.hasStatus) {
-      html += '<label class="bdl-check"><input type="checkbox" id="bdl-only-complete" checked>' +
-        'ステータスが「' + COMPLETE_STATUS + '」のレコードだけダウンロードする</label>';
-    }
     return html;
   }
 
@@ -557,8 +596,107 @@
   });
 
   // --------------------------------------------------
-  // 詳細画面にボタンを置く（このレコードの添付ファイルをZIPで）
+  // 詳細画面：ボタン → 確認画面 → ダウンロード
   // --------------------------------------------------
+  function formatSize(bytes) {
+    var n = parseInt(bytes, 10);
+    if (isNaN(n)) return '';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + 'MB';
+    return Math.max(1, Math.round(n / 1024)) + 'KB';
+  }
+
+  function openDetailModal(config, mainButton) {
+    if (document.getElementById('bdl-overlay')) return;
+    // 画面を開いた後に更新されていても大丈夫なよう、今のレコードを使う
+    var record = kintone.app.record.get().record;
+    var attach = record[config.attachmentFieldCode];
+    var list   = (attach && attach.value) || [];
+    var status = getStatusValue(record); // プロセス管理がなければ null
+
+    // ZIP名：設定のZIP名_利用者名_日付（設定していない項目は付けない）
+    var parts = [config.zipFileName];
+    if (config.personFieldCode) parts.push(getPersonName(record, config.personFieldCode));
+    var dateVal = config.folderFieldCode && record[config.folderFieldCode] ? record[config.folderFieldCode].value : '';
+    if (dateVal) parts.push(dateVal.replace(/-/g, ''));
+    if (parts.length === 1) parts.push('No' + getRecordId(record));
+    var zipName = parts.join('_').replace(/[/\\:*?"<>|]/g, '');
+
+    // 上に出す情報（設定していない項目・ないものは出さない）
+    var info = '';
+    if (config.personFieldCode) info += '<dt>利用者</dt><dd>' + escapeHtml(getPersonName(record, config.personFieldCode)) + '</dd>';
+    if (config.folderFieldCode) info += '<dt>日付</dt><dd>' + escapeHtml(dateVal || '-') + '</dd>';
+    if (status !== null)        info += '<dt>ステータス</dt><dd>' + escapeHtml(status) + '</dd>';
+    info = info ? '<dl class="bdl-dl">' + info + '</dl>' : '';
+
+    var notes = '';
+    if (status !== null && status !== COMPLETE_STATUS) {
+      notes += '<div class="bdl-warn">ステータスが「' + COMPLETE_STATUS + '」になっていません（' + escapeHtml(status) + '）。</div>';
+    }
+    if (list.length === 0) {
+      notes += '<div class="bdl-warn">添付ファイルが保存されていません。</div>';
+    } else if (!notes) {
+      notes += '<div class="bdl-okbox">' + (status !== null ? 'ステータスは「' + COMPLETE_STATUS + '」です。' : '') +
+        '添付ファイルが' + list.length + '件あります。</div>';
+    }
+
+    var fileList = list.length
+      ? '<div class="bdl-h3">ダウンロードするファイル</div><ul class="bdl-files">' +
+        list.map(function (f) {
+          return '<li>' + escapeHtml(f.name) + '<span class="bdl-sub">' + formatSize(f.size) + '</span></li>';
+        }).join('') + '</ul>' +
+        '<div class="bdl-hint">ZIP名：' + escapeHtml(zipName) + '.zip</div>'
+      : '';
+
+    var overlay = document.createElement('div');
+    overlay.id = 'bdl-overlay';
+    overlay.className = 'bdl-overlay';
+    overlay.innerHTML =
+      '<div class="bdl-modal" role="dialog" aria-modal="true" style="width:520px">' +
+        '<div class="bdl-head">このレコードの添付ファイルをダウンロード</div>' +
+        '<div class="bdl-body">' + info + notes + fileList +
+          '<div id="bdl-progress" class="bdl-progress"></div>' +
+        '</div>' +
+        '<div class="bdl-foot">' +
+          '<button id="bdl-close-btn" class="bdl-btn bdl-btn-normal">閉じる</button>' +
+          '<button id="bdl-dl-btn" class="bdl-btn bdl-btn-primary"' + (list.length ? '' : ' disabled') + '>' +
+            'ダウンロード（' + list.length + '件）</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(overlay);
+
+    var closeBtn = overlay.querySelector('#bdl-close-btn');
+    var dlBtn    = overlay.querySelector('#bdl-dl-btn');
+    var progress = overlay.querySelector('#bdl-progress');
+    var busy = false;
+
+    function close() { if (!busy) overlay.remove(); }
+    closeBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+
+    dlBtn.addEventListener('click', async function () {
+      if (busy || list.length === 0) return;
+      busy = true;
+      dlBtn.disabled = true;
+      closeBtn.disabled = true;
+      try {
+        var files = deduplicateNames(list.map(function (f) {
+          return { zipPath: f.name, fileKey: f.fileKey };
+        }));
+        var count = await downloadAsZip(files, zipName, function (msg) { progress.textContent = msg; });
+        progress.innerHTML = '<span class="bdl-msg ok">ダウンロード完了（' + count + '件）</span>';
+        mainButton.classList.add('kt-done');
+        setTimeout(function () { mainButton.classList.remove('kt-done'); }, 3000);
+      } catch (error) {
+        console.error('[bulk-download] エラー:', error);
+        progress.innerHTML = '<span class="bdl-msg ng">エラーが発生しました：' + escapeHtml(error.message) + '</span>';
+      } finally {
+        busy = false;
+        dlBtn.disabled = false;
+        closeBtn.disabled = false;
+      }
+    });
+  }
+
   kintone.events.on('app.record.detail.show', function (event) {
     var config = getConfig();
     if (!config) return event;
@@ -570,53 +708,14 @@
     var headerSpace = kintone.app.record.getHeaderMenuSpaceElement();
     if (!headerSpace) return event;
 
-    var label = config.buttonLabel;
     var button = document.createElement('button');
     button.id          = 'bulk-dl-plugin-detail-btn';
     button.className   = 'bdl-detail-btn';
-    button.textContent = label;
+    button.textContent = config.buttonLabel;
     button.title       = 'bulk-download-plugin v' + VERSION;
-
-    button.addEventListener('click', async function () {
+    button.addEventListener('click', function () {
       var cfg = getConfig();
-      if (!cfg) return;
-      // 画面を開いた後に更新されていても大丈夫なよう、今のレコードを使う
-      var record = kintone.app.record.get().record;
-      var attach = record[cfg.attachmentFieldCode];
-      var list = (attach && attach.value) || [];
-      if (list.length === 0) {
-        alert('このレコードには添付ファイルが保存されていません。');
-        return;
-      }
-      var files = deduplicateNames(list.map(function (f) {
-        return { zipPath: f.name, fileKey: f.fileKey };
-      }));
-
-      // ZIP名：設定のZIP名_利用者名_日付（設定していない項目は付けない）
-      var parts = [cfg.zipFileName];
-      if (cfg.personFieldCode) parts.push(getPersonName(record, cfg.personFieldCode));
-      if (cfg.folderFieldCode && record[cfg.folderFieldCode] && record[cfg.folderFieldCode].value) {
-        parts.push(record[cfg.folderFieldCode].value.replace(/-/g, ''));
-      }
-      if (parts.length === 1) parts.push('No' + getRecordId(record));
-      var zipName = parts.join('_').replace(/[/\\:*?"<>|]/g, '');
-
-      button.disabled = true;
-      try {
-        var count = await downloadAsZip(files, zipName, function (msg) { button.textContent = msg; });
-        button.classList.add('kt-done');
-        button.textContent = 'ダウンロード完了（' + count + '件）';
-        setTimeout(function () {
-          button.classList.remove('kt-done');
-          button.textContent = label;
-          button.disabled = false;
-        }, 3000);
-      } catch (error) {
-        console.error('[bulk-download] エラー:', error);
-        alert('エラーが発生しました。\n' + error.message);
-        button.textContent = label;
-        button.disabled = false;
-      }
+      if (cfg) openDetailModal(cfg, button);
     });
 
     headerSpace.appendChild(button);
