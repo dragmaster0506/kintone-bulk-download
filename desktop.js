@@ -8,7 +8,7 @@
 (function (PLUGIN_ID) {
   'use strict';
 
-  var VERSION = '1.0.4';
+  var VERSION = '1.0.5';
 
   // --------------------------------------------------
   // プラグイン設定を読み込む
@@ -139,29 +139,25 @@
     return files;
   }
 
+  // --------------------------------------------------
+  // 一覧の絞り込み条件を取得する
+  // getQueryCondition() は「一覧の固定条件」と「画面で絞り込んだ条件」の
+  // 両方をフィールドコードで返す（URLの q= を自分で読む必要はない）
+  // ※ v1.0.4 で追加した q= の読み取りは、内部ID(f123…)で書かれていて
+  //    REST API では使えないため削除した
+  // --------------------------------------------------
   function getBaseQuery() {
-    var conditions = [];
-
-    // ① ビューに設定された固定の絞り込み条件を取得
     try {
-      var viewCond = kintone.app.getQueryCondition();
-      if (viewCond) conditions.push('(' + viewCond + ')');
+      return kintone.app.getQueryCondition() || '';
     } catch (e) {
-      // 削除済みユーザー等が条件に含まれる場合はスキップして全件取得
-      console.warn('[bulk-download] getQueryCondition() 失敗:', e.message);
+      // 条件に削除済みユーザー等が含まれると例外になる。
+      // ここで条件なしにすると「全件ダウンロード」になってしまうので中止する
+      console.error('[bulk-download] getQueryCondition() 失敗:', e);
+      throw new Error(
+        '一覧の絞り込み条件を取得できませんでした。\n' +
+        '条件に削除済みのユーザー・選択肢などが含まれていないか確認してください。'
+      );
     }
-
-    // ② URLの q= パラメータ（画面上で手動設定した絞り込み条件）を取得
-    // 例: ?view=xxx&q=f123 >= "2026-06-01" and f123 <= "2026-06-30"
-    try {
-      var urlParams = new URLSearchParams(location.search);
-      var qParam = urlParams.get('q');
-      if (qParam) conditions.push('(' + qParam + ')');
-    } catch (e) {
-      console.warn('[bulk-download] URLのq=パラメータ取得失敗:', e.message);
-    }
-
-    return conditions.join(' and ');
   }
 
   async function getAllRecords(appId) {
@@ -203,6 +199,13 @@
       var blob = await fetchFileBlob(dedupedFiles[i].fileKey);
       zip.file(dedupedFiles[i].zipPath, blob);
     }
+    // ZIPに入った件数を確認（同じパスで上書きされていないか）
+    var zipCount = Object.keys(zip.files).filter(function (k) {
+      return !zip.files[k].dir;
+    }).length;
+    if (zipCount !== total) {
+      console.warn('[bulk-download] ZIP内の件数が一致しません: 予定 ' + total + ' 件 / 実際 ' + zipCount + ' 件');
+    }
     button.textContent = 'ZIP生成中...';
     var zipBlob = await zip.generateAsync({ type: 'blob' });
     var url = URL.createObjectURL(zipBlob);
@@ -212,7 +215,9 @@
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    // 一部ブラウザでダウンロード開始前に解放されるのを防ぐため少し待つ
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+    return zipCount;
   }
 
   function resetButton(button, label) {
@@ -262,10 +267,10 @@
           return resetButton(button, cfg.buttonLabel);
         }
 
-        await downloadAsZip(files, cfg.zipFileName, button);
+        var zipCount = await downloadAsZip(files, cfg.zipFileName, button);
 
         button.classList.add('kt-done');
-        button.textContent = 'ダウンロード完了';
+        button.textContent = 'ダウンロード完了（' + zipCount + '件）';
         setTimeout(function () {
           button.classList.remove('kt-done');
           resetButton(button, cfg.buttonLabel);
