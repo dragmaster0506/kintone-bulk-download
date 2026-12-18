@@ -17,7 +17,7 @@
 (function (PLUGIN_ID) {
   'use strict';
 
-  var VERSION = '1.3.0';
+  var VERSION = '1.3.1';
   var CONCURRENCY = 6;          // 添付ファイルを同時に取得する数
   var COMPLETE_STATUS = '完了'; // 完了とみなすステータス名
 
@@ -76,11 +76,20 @@
     var style = document.createElement('style');
     style.id = 'bulk-dl-plugin-style';
     style.textContent = [
-      '#bulk-dl-plugin-btn, .bdl-detail-btn { padding: 10px 16px; background: #1e73be; color: #fff; font-size: 14px; font-weight: bold;',
-      '  border: 1px solid #1a63a3; border-radius: 3px; cursor: pointer; margin-left: 8px; transition: background 0.15s; }',
-      '#bulk-dl-plugin-btn:hover:not(:disabled), .bdl-detail-btn:hover:not(:disabled) { background: #1a63a3; }',
-      '#bulk-dl-plugin-btn:disabled, .bdl-detail-btn:disabled { background: #c8c8c8; border-color: #c8c8c8; cursor: not-allowed; }',
-      '#bulk-dl-plugin-btn.kt-done, .bdl-detail-btn.kt-done { background: #3f9142; border-color: #357a38; }',
+      // ボタンはプラグイン（kintone UI Component 系）の「通常ボタン」と同じ見た目
+      // 値はサイボウズ公式 51-modern-default.css の kintoneplugin-button-normal
+      '#bulk-dl-plugin-btn, .bdl-detail-btn, .bdl-btn { display: inline-block; box-sizing: border-box;',
+      '  padding: 0 16px; min-width: 163px; height: 48px; line-height: 48px; margin: 0;',
+      '  border: 1px solid #e3e7e8; border-radius: 0; background-color: #f7f9fa; box-shadow: 1px 1px 1px #fff inset;',
+      '  color: #3498db; font-size: 16px; font-weight: normal; text-align: center; vertical-align: top;',
+      '  outline: none; cursor: pointer; }',
+      '#bulk-dl-plugin-btn, .bdl-detail-btn { margin-right: 8px; }',
+      '#bulk-dl-plugin-btn:hover:not(:disabled), .bdl-detail-btn:hover:not(:disabled), .bdl-btn:hover:not(:disabled) {',
+      '  background-color: #c8d6dd; box-shadow: none; }',
+      '#bulk-dl-plugin-btn:disabled, .bdl-detail-btn:disabled, .bdl-btn:disabled {',
+      '  background-color: #dbdcdd; box-shadow: none; color: #bababa; cursor: not-allowed; }',
+      // ダウンロードが終わったら、3秒だけ文字を緑にする
+      '#bulk-dl-plugin-btn.kt-done, .bdl-detail-btn.kt-done { color: #3f9142; }',
 
       '.bdl-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 10000;',
       '  display: flex; align-items: center; justify-content: center; }',
@@ -92,11 +101,9 @@
       '.bdl-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }',
       '.bdl-select { height: 40px; padding: 0 12px; font-size: 14px; border: 1px solid #e3e7e8; border-radius: 3px;',
       '  box-shadow: inset 0 1px 2px rgba(0,0,0,0.1); background: #fff; min-width: 180px; }',
-      '.bdl-btn { height: 40px; padding: 0 18px; font-size: 14px; border-radius: 3px; cursor: pointer; }',
-      '.bdl-btn-primary { background: #3498db; color: #fff; border: 1px solid #3498db; font-weight: bold; }',
-      '.bdl-btn-primary:hover:not(:disabled) { background: #217dbb; }',
-      '.bdl-btn-normal { background: #f7f9fa; color: #3498db; border: 1px solid #e3e7e8; }',
-      '.bdl-btn:disabled { background: #c8c8c8; border-color: #c8c8c8; color: #fff; cursor: not-allowed; }',
+      // モーダルの「ダウンロード」だけ主ボタン（青塗り）。kintoneplugin-button-dialog-ok と同じ
+      '.bdl-btn-primary { background-color: #3498db; box-shadow: 1px 1px 1px #8ccbee inset; color: #fff; }',
+      '.bdl-btn-primary:hover:not(:disabled) { background-color: #1d6fa5; box-shadow: none; }',
       '.bdl-summary { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 12px; }',
       '.bdl-chip { padding: 8px 12px; border-radius: 3px; background: #f7f9fa; border: 1px solid #e3e7e8; }',
       '.bdl-chip b { font-size: 16px; }',
