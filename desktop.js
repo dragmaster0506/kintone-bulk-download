@@ -17,7 +17,7 @@
 (function (PLUGIN_ID) {
   'use strict';
 
-  var VERSION = '1.3.2';
+  var VERSION = '1.3.3';
   var CONCURRENCY = 6;          // 添付ファイルを同時に取得する数
   var COMPLETE_STATUS = '完了'; // 完了とみなすステータス名
 
@@ -83,8 +83,11 @@
       '  border: 1px solid #e3e7e8; border-radius: 4px; background-color: #fff; box-shadow: none;',
       '  color: #3498db; font-size: 16px; font-weight: normal; text-align: center; vertical-align: top;',
       '  outline: none; cursor: pointer; }',
-      // ヘッダーの並び方もプラグインに合わせる（上16px・右4px）
-      '#bulk-dl-plugin-btn, .bdl-detail-btn { margin: 16px 4px 0 0; }',
+      // 詳細画面のヘッダーの余白（上16px・右4px）
+      '.bdl-detail-btn { margin: 16px 4px 0 0; }',
+      // 一覧のボタンの位置と高さは alignIndexButton() が決める。ここは隣にボタンがないときの値
+      //   （kintone標準のフィルター・集計アイコンと同じ上端・高さ48px）
+      '#bulk-dl-plugin-btn { margin: 0 4px 0 0; padding: 0 16px; height: 48px; align-self: flex-start; flex-shrink: 0; white-space: nowrap; }',
       '#bulk-dl-plugin-btn:hover:not(:disabled), .bdl-detail-btn:hover:not(:disabled), .bdl-btn:hover:not(:disabled) {',
       '  background-color: #f7f9fa; }',
       '#bulk-dl-plugin-btn:disabled, .bdl-detail-btn:disabled, .bdl-btn:disabled {',
@@ -576,6 +579,39 @@
   }
 
   // --------------------------------------------------
+  // 一覧のボタンの位置と高さを、隣のボタンにそろえる
+  //   隣のボタンの余白や高さはアプリによって違うので、画面で実際に測って合わせる
+  //   隣にボタンがなければ、kintone標準のアイコンの高さ（48px）にそろえる
+  // --------------------------------------------------
+  function alignIndexButton(button, headerSpace) {
+    if (!button.isConnected) return;
+    button.style.marginTop = '0px';
+    button.style.height = '';
+
+    var myTop = button.getBoundingClientRect().top;
+    var others = headerSpace.querySelectorAll('button, input[type="button"], a[class*="button"]');
+    for (var i = 0; i < others.length; i++) {
+      if (others[i] === button) continue;
+      var rect = others[i].getBoundingClientRect();
+      if (rect.width === 0 || rect.height < 24 || rect.height > 60) continue; // 見えないもの・ボタンでないもの
+      var diff = Math.round(rect.top - myTop);
+      if (diff < -2 || diff > 24) continue; // 折り返して別の段にあるもの
+      button.style.height = Math.round(rect.height) + 'px';
+      button.style.marginTop = Math.max(0, diff) + 'px';
+      return;
+    }
+  }
+
+  function keepIndexButtonAligned(button, headerSpace) {
+    var align = function () { alignIndexButton(button, headerSpace); };
+    align();
+    // ほかのプラグインのボタンがあとから出てきたとき・画面の幅が変わったときも合わせ直す
+    new MutationObserver(align).observe(headerSpace, { childList: true, subtree: true });
+    window.addEventListener('resize', align);
+    [300, 1000, 3000].forEach(function (ms) { setTimeout(align, ms); });
+  }
+
+  // --------------------------------------------------
   // 一覧画面にボタンを置く
   // --------------------------------------------------
   kintone.events.on('app.record.index.show', function (event) {
@@ -600,6 +636,7 @@
     });
 
     headerSpace.appendChild(button);
+    keepIndexButtonAligned(button, headerSpace);
     return event;
   });
 
